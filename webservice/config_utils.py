@@ -241,7 +241,7 @@ def create_twigs_cmd(config, scan_name, scan_type):
     elif scan_type == 'azure-cspm':
         azure_cmd = shutil.which('az')
         azure_cmd = azure_cmd + " login --service-principal -u '%s' -p '%s' --tenant '%s'" % (config[scan_name]['azure_cspm_sp'], config[scan_name]['azure_cspm_sp_secret'], config[scan_name]['azure_cspm_tenant'])
-        twigs_cmd = twigs_cmd + " azure_cis --assetid "+config[scan_name]['azure_cspm_asset_id']
+        twigs_cmd = twigs_cmd + " azure-cspm"
         twigs_cmd = azure_cmd + " && " + twigs_cmd
     elif scan_type == 'acr':
         azure_cmd = shutil.which('az')
@@ -667,7 +667,6 @@ def add_scan(config, request):
         config[scan_name]['azure_tenant'] = request.form['azure_tenant']
         config[scan_name]['azure_workspace'] = request.form['azure_workspace']
     elif scan_type == 'azure-cspm':
-        config[scan_name]['azure_cspm_asset_id'] = request.form['azure_cspm_asset_id']
         config[scan_name]['azure_cspm_sp'] = request.form['azure_cspm_sp']
         config[scan_name]['azure_cspm_sp_secret'] = request.form['azure_cspm_sp_secret']
         config[scan_name]['azure_cspm_tenant'] = request.form['azure_cspm_tenant']

@@ -1642,15 +1642,11 @@ tr.row-running .run-pill { display: inline-flex; }
           <div id="azure_cspm_div">
             <a class="info-link" target="_blank" href="https://threatworx.io/docs/twigs-azure-cspm/"><i class="fa fa-info-circle"></i> View documentation</a>
             <div class="form-group">
-              <label>Asset Name</label>
-              <input type="text" placeholder="azure-prod" name="azure_cspm_asset_id" id="azure_cspm_asset_id" pattern="[a-zA-Z0-9\-_]+">
+              <label>Application (client) ID</label>
+              <input type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" name="azure_cspm_sp" id="azure_cspm_sp" pattern="[a-zA-Z0-9\-]+">
             </div>
             <div class="form-group">
-              <label>Service Principal</label>
-              <input type="text" name="azure_cspm_sp" id="azure_cspm_sp">
-            </div>
-            <div class="form-group">
-              <label>Secret</label>
+              <label>Client Secret</label>
               <input type="password" placeholder="••••••••" name="azure_cspm_sp_secret" id="azure_cspm_sp_secret">
             </div>
             <div class="form-group">
@@ -1925,7 +1921,7 @@ tr.row-running .run-pill { display: inline-flex; }
     else if (x === "aws-cspm") { show("aws_cspm_div"); req("aws_cspm_access_key"); req("aws_cspm_secret_key"); req("aws_cspm_asset_id"); }
     else if (x === "ecr") { show("ecr_div"); req("ecr_account"); req("ecr_access_key"); req("ecr_secret_key"); req("ecr_region"); }
     else if (x === "azure") { show("azure_div"); req("azure_sp"); req("azure_sp_secret"); req("azure_tenant"); req("azure_workspace"); }
-    else if (x === "azure-cspm") { show("azure_cspm_div"); req("azure_cspm_asset_id"); req("azure_cspm_sp"); req("azure_cspm_sp_secret"); req("azure_cspm_tenant"); }
+    else if (x === "azure-cspm") { show("azure_cspm_div"); req("azure_cspm_sp"); req("azure_cspm_sp_secret"); req("azure_cspm_tenant"); }
     else if (x === "acr") { show("acr_div"); req("acr_registry"); req("acr_sp"); req("acr_sp_secret"); req("acr_tenant"); }
     else if (x === "oci") { show("oci_div"); req("oci_user"); req("oci_tenancy"); req("oci_region"); req("oci_user_private_key"); }
     else if (x === "oci-cspm") { show("oci_cspm_div"); req("oci_cspm_asset_id"); req("oci_cspm_user"); req("oci_cspm_tenancy"); req("oci_cspm_region"); req("oci_cspm_user_private_key"); }
@@ -2146,7 +2142,6 @@ tr.row-running .run-pill { display: inline-flex; }
       document.getElementById("azure_tenant").value = scan_obj['azure_tenant'];
       document.getElementById("azure_workspace").value = scan_obj['azure_workspace'];
     } else if (x === "azure-cspm") {
-      document.getElementById("azure_cspm_asset_id").value = scan_obj['azure_cspm_asset_id'];
       document.getElementById("azure_cspm_sp").value = scan_obj['azure_cspm_sp'];
       document.getElementById("azure_cspm_sp_secret").value = scan_obj['azure_cspm_sp_secret'];
       document.getElementById("azure_cspm_tenant").value = scan_obj['azure_cspm_tenant'];
