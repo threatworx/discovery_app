@@ -9,6 +9,11 @@ import csv
 import string
 import shutil
 import shlex
+import stat
+import glob
+import zipfile
+import zlib
+import psutil
 from pathlib import Path
 
 CONFIG_PATH = '/opt/discovery_app/config/'
@@ -277,6 +282,73 @@ def create_sbom_cmd(config, run_id, input_file, standard, sbom_format, asset_nam
         '--assetid', q(asset_name), '--assetname', q(asset_name)])
     twigs_cmd = twigs_cmd + ' 1> /tmp/' + q(run_id) + ' 2>&1; rm -f ' + q(input_file)
     return twigs_cmd
+
+# One-time scan of a code folder uploaded from the browser as a zip archive.
+# The limits are also enforced in the browser. JSZip does not support zip64,
+# which caps the number of files at 65535.
+REPO_UPLOAD_PREFIX = '/tmp/tw_repo_'
+REPO_MAX_BYTES = 500 * 1024 * 1024
+REPO_MAX_FILES = 65000
+# Allowance for zip headers and form data on top of the file contents
+REPO_MAX_REQUEST_BYTES = REPO_MAX_BYTES + 50 * 1024 * 1024
+
+# Extract an uploaded (untrusted) zip archive into dest_dir. Raises ValueError
+# with a user readable message if the archive is not acceptable.
+def extract_repo_zip(zip_file, dest_dir):
+    try:
+        with zipfile.ZipFile(zip_file) as zf:
+            members = [m for m in zf.infolist() if not m.is_dir()]
+            if len(members) == 0:
+                raise ValueError("The uploaded folder is empty")
+            if len(members) > REPO_MAX_FILES:
+                raise ValueError("The uploaded folder has too many files")
+            remaining = REPO_MAX_BYTES
+            for m in members:
+                parts = m.filename.split('/')
+                if any(p in ('', '.', '..') for p in parts):
+                    raise ValueError("The uploaded folder has an invalid file path")
+                if stat.S_IFMT(m.external_attr >> 16) not in (0, stat.S_IFREG):
+                    raise ValueError("The uploaded folder has an unsupported file type")
+                # Bytes paths, so that file names don't depend on the locale
+                target = os.path.join(os.fsencode(dest_dir), *[p.encode('utf-8') for p in parts])
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(m) as src, open(target, 'xb') as dst:
+                    # Count actual bytes, sizes in the archive can't be trusted
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        remaining = remaining - len(chunk)
+                        if remaining < 0:
+                            raise ValueError("The uploaded folder is too large")
+                        dst.write(chunk)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError, UnicodeError):
+        raise ValueError("The uploaded archive is not valid")
+    except OSError as e:
+        raise ValueError("Unable to extract the uploaded folder: "+(e.strerror or str(e)))
+
+# Build the one-time 'twigs repo' command for an uploaded folder. upload_dir is
+# deleted once twigs finishes, twigs itself only deletes repos which it cloned.
+def create_repo_upload_cmd(config, run_id, upload_dir, repo_dir, asset_name, options):
+    twigs_log = config['discovery_app'].get('log_level', 'info')
+    log_switch = '-vv' if twigs_log == 'debug' else '-v'
+    q = shlex.quote
+    twigs_cmd = ' '.join([twigs_bin, log_switch, '--run_id', q(run_id), 'repo', '--repo', q(repo_dir),
+        q('--assetid='+asset_name), q('--assetname='+asset_name)] + options)
+    twigs_cmd = twigs_cmd + ' 1> /tmp/' + q(run_id) + ' 2>&1; rm -rf ' + q(upload_dir)
+    return twigs_cmd
+
+# Remove uploaded folders left behind if the app was stopped during a scan
+def remove_stale_repo_uploads():
+    in_use = ''
+    for p in psutil.process_iter():
+        try:
+            in_use = in_use + ' '.join(p.cmdline()) + '\n'
+        except psutil.Error:
+            pass
+    for d in glob.glob(REPO_UPLOAD_PREFIX+'*'):
+        if d not in in_use:
+            shutil.rmtree(d, ignore_errors=True)
 
 # Passive discovery: a single long-running `twigs passive` process listening
 # on a network interface. It has no schedule; it is started and stopped from

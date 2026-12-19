@@ -595,6 +595,7 @@ input:disabled, select:disabled { opacity: 0.6; cursor: not-allowed; }
   transform: translateY(-1px);
 }
 .btn-primary:active { transform: translateY(0); }
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
 .divider { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
 
@@ -792,6 +793,9 @@ tr.row-running .run-pill { display: inline-flex; }
     <button class="tab-btn" onclick="openTab(event, 'Sbom')" id="sbomTab">
       <i class="fa fa-upload"></i>&nbsp; Upload SBOM
     </button>
+    <button class="tab-btn" onclick="openTab(event, 'Repo')" id="repoTab">
+      <i class="fa fa-code"></i>&nbsp; Scan Code Folder
+    </button>
     <button class="tab-btn" onclick="openTab(event, 'Passive')" id="passiveTab">
       <i class="fa fa-wifi"></i>&nbsp; Passive Discovery
     </button>
@@ -847,6 +851,54 @@ tr.row-running .run-pill { display: inline-flex; }
         <div class="last-run-info">
           Last upload: asset <strong>{{data['discovery_app']['last_sbom_asset']}}</strong> &middot;
           <a href="/view_log?scan_name={{data['discovery_app']['last_sbom_run']}}&auth={{data['authenticator']}}" target="_blank"><i class="fa fa-file-text-o"></i> View log</a>
+        </div>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+
+  <!-- CODE FOLDER SCAN TAB -->
+  <div id="Repo" class="tabcontent">
+    {% set repo = data['repo'] %}
+    <form id="repo_form" onsubmit="repo_submit(event)">
+      <div class="form-section">
+        <div class="section-heading">
+          <i class="fa fa-code"></i> Scan Code Folder
+          &nbsp;{% if repo['running'] %}<span class="run-pill is-running" id="repo_pill">RUNNING</span>{% endif %}
+        </div>
+        <p class="help-block" style="margin-top:0">One-time scan of a source code folder from your computer. The folder is uploaded to this app, scanned and then deleted. No schedule is created.</p>
+        <div class="settings-grid">
+          <div class="form-group">
+            <label>Code Folder</label>
+            <input type="file" id="repo_folder" webkitdirectory onchange="repo_folder_change()" required>
+            <span class="help-block" id="repo_summary">Up to {{repo['max_bytes'] // 1048576}} MB. Version control data, node_modules, __pycache__ and .venv folders are skipped.</span>
+          </div>
+          <div class="form-group">
+            <label>Asset Name</label>
+            <input type="text" placeholder="e.g. payments-service" name="repo_asset_name" id="repo_asset_name" required>
+            <span class="help-block">Name of the asset in ThreatWorx. It is also used as the asset ID, so use the same name to update an existing asset.</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <div class="checkbox-grid">
+            <label class="checkbox-tag" onclick="toggleTag(this)"><input type="checkbox" id="repo_sast" name="repo_sast"><span class="sw-track"><span class="sw-thumb"></span></span>Run SAST</label>
+            <label class="checkbox-tag" onclick="toggleTag(this)"><input type="checkbox" id="repo_secrets" name="repo_secrets"><span class="sw-track"><span class="sw-thumb"></span></span>Secrets Scan</label>
+            <label class="checkbox-tag" onclick="toggleTag(this)"><input type="checkbox" id="repo_iac" name="repo_iac"><span class="sw-track"><span class="sw-thumb"></span></span>IaC Scan</label>
+            <label class="checkbox-tag" onclick="toggleTag(this)"><input type="checkbox" id="repo_nocode" name="repo_nocode"><span class="sw-track"><span class="sw-thumb"></span></span>No Code Sharing</label>
+          </div>
+          <span class="help-block">Unless No Code Sharing is on, source files with SAST or IaC issues are stored in ThreatWorx for reference.</span>
+        </div>
+        <button type="submit" class="btn-primary" id="repo_submitbtn" {{ 'disabled' if repo['running'] }}>
+          <i class="fa fa-play"></i> <span id="repo_submitlabel">{{ 'Scan in progress' if repo['running'] else 'Upload and Scan' }}</span>
+        </button>
+        <div class="help-block" id="repo_status" role="status" style="margin-top: 12px"></div>
+        {% if data['discovery_app']['last_repo_run'] %}
+        <div class="last-run-info">
+          Last scan: asset <strong>{{data['discovery_app']['last_repo_asset']}}</strong> &middot;
+          <a href="/view_log?scan_name={{data['discovery_app']['last_repo_run']}}&auth={{data['authenticator']}}" target="_blank"><i class="fa fa-file-text-o"></i> View log</a>
+          {% if repo['running'] %}<span id="repo_stop">&middot;
+          <a href="/stop_scan?run_id={{data['discovery_app']['last_repo_run']}}&auth={{data['authenticator']}}" onclick="return confirm('Stop the code scan?');"><i class="fa fa-stop"></i> Stop scan</a></span>
+          {% endif %}
         </div>
         {% endif %}
       </div>
@@ -1793,6 +1845,7 @@ tr.row-running .run-pill { display: inline-flex; }
 
 </div><!-- #app -->
 
+<script src="static/jszip.min.js"></script>
 <script>
   // ─── THEME ───
   const savedTheme = localStorage.getItem('tw_theme') || 'dark';
@@ -1862,6 +1915,96 @@ tr.row-running .run-pill { display: inline-flex; }
     const ext = f.name.split('.').pop().toLowerCase();
     const fmt = { json: 'json', csv: 'csv', spdx: 'tagvalue', tv: 'tagvalue', txt: 'tagvalue' }[ext];
     if (fmt) document.getElementById('sbom_format').value = fmt;
+  }
+
+  // ─── CODE FOLDER SCAN ───
+  const REPO_MAX_BYTES = {{data['repo']['max_bytes']}};
+  const REPO_MAX_FILES = {{data['repo']['max_files']}};
+  const REPO_SKIP_DIRS = new Set(['.git', '.svn', '.hg', 'node_modules', '__pycache__', '.venv']);
+
+  // Run id of the scan in progress, if any
+  let repo_run_id = {{ (data['discovery_app'].get('last_repo_run', '') if data['repo']['running'] else '') | tojson }};
+
+  function repo_scan_finished() {
+    repo_run_id = '';
+    document.getElementById('repo_pill').remove();
+    document.getElementById('repo_stop').remove();
+    document.getElementById('repo_submitlabel').textContent = 'Upload and Scan';
+    document.getElementById('repo_submitbtn').disabled = false;
+    repo_status('The scan has finished. See the log for details.');
+  }
+
+  function repo_files() {
+    return Array.from(document.getElementById('repo_folder').files).filter(f =>
+      !f.webkitRelativePath.split('/').slice(1, -1).some(dir => REPO_SKIP_DIRS.has(dir)));
+  }
+
+  // Returns an error message if the selected files can't be scanned
+  function repo_check(files) {
+    if (files.length === 0) return 'The selected folder has no files to scan';
+    if (files.length > REPO_MAX_FILES) return 'The selected folder has too many files (maximum ' + REPO_MAX_FILES.toLocaleString() + ')';
+    if (files.reduce((sum, f) => sum + f.size, 0) > REPO_MAX_BYTES) return 'The selected folder is too large (maximum ' + REPO_MAX_BYTES / 1048576 + ' MB)';
+    return '';
+  }
+
+  function repo_status(msg, is_error) {
+    const el = document.getElementById('repo_status');
+    el.textContent = msg;
+    el.style.color = is_error ? 'var(--danger)' : '';
+  }
+
+  function repo_folder_change() {
+    const all = document.getElementById('repo_folder').files;
+    if (all.length === 0) return;
+    const files = repo_files();
+    const mb = files.reduce((sum, f) => sum + f.size, 0) / 1048576;
+    document.getElementById('repo_summary').textContent = files.length.toLocaleString() + ' files, ' + mb.toFixed(1) + ' MB to upload (' +
+      (all.length - files.length).toLocaleString() + ' files skipped)';
+    document.getElementById('repo_asset_name').value = all[0].webkitRelativePath.split('/')[0];
+    const error = repo_check(files);
+    repo_status(error, error !== '');
+  }
+
+  function repo_upload(form_data) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/upload_repo?auth={{data['authenticator']}}');
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = e => repo_status('Uploading... ' + Math.floor(100 * e.loaded / e.total) + '%');
+      xhr.upload.onload = () => repo_status('Upload complete, starting scan...');
+      xhr.onload = () => xhr.response && xhr.response.redirect ? resolve(xhr.response.redirect)
+        : reject(new Error((xhr.response && xhr.response.error) || 'Upload failed (HTTP ' + xhr.status + ')'));
+      xhr.onerror = () => reject(new Error('Upload failed, the connection was interrupted'));
+      xhr.send(form_data);
+    });
+  }
+
+  async function repo_submit(evt) {
+    evt.preventDefault();
+    const files = repo_files();
+    const error = repo_check(files);
+    if (error) return repo_status(error, true);
+    const form_data = new FormData(document.getElementById('repo_form'));
+    const btn = document.getElementById('repo_submitbtn');
+    btn.disabled = true;
+    try {
+      const zip = new JSZip();
+      // Paths are relative to the selected folder
+      files.forEach(f => zip.file(f.webkitRelativePath.split('/').slice(1).join('/'), f, { createFolders: false }));
+      repo_status('Compressing...');
+      let blob;
+      try {
+        blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } },
+          p => repo_status('Compressing... ' + Math.floor(p.percent) + '%'));
+      } catch (e) {
+        throw new Error('Unable to read the selected folder: ' + e.message);
+      }
+      form_data.append('repo_zip', blob, 'repo.zip');
+      window.location.href = await repo_upload(form_data);
+    } catch (e) {
+      repo_status(e.message, true);
+      btn.disabled = false;
+    }
   }
 
   function showTab(btnId) {
@@ -2173,6 +2316,7 @@ tr.row-running .run-pill { display: inline-flex; }
           const isRunning = jsonlist.some(el => row.id === 'loading-dots-' + el);
           row.classList.toggle('row-running', isRunning);
         });
+        if (repo_run_id && !jsonlist.includes(repo_run_id)) repo_scan_finished();
       }
     };
   }
@@ -2258,7 +2402,7 @@ tr.row-running .run-pill { display: inline-flex; }
   }
 
   // ─── INIT ───
-  const initialTab = { sbom: 'sbomTab', passive: 'passiveTab', settings: 'settingsTab', add: 'addScheduleTab' }[new URLSearchParams(location.search).get('tab')];
+  const initialTab = { sbom: 'sbomTab', repo: 'repoTab', passive: 'passiveTab', settings: 'settingsTab', add: 'addScheduleTab' }[new URLSearchParams(location.search).get('tab')];
   document.getElementById(initialTab || "scheduleTab").click();
   check_run_status();
   setInterval(check_run_status, 5000);

@@ -13,6 +13,8 @@ import traceback
 import requests
 import time
 import tempfile
+import shutil
+import threading
 from werkzeug.utils import secure_filename
 from distutils.version import LooseVersion
 from flask import Flask
@@ -23,6 +25,8 @@ from . import __version__
 
 app = Flask(__name__)
 authenticators = []
+repo_scan_lock = threading.Lock()
+repo_scan_proc = None
 
 def handle_exit(*args):
     config_utils.unload_cron()
@@ -92,6 +96,11 @@ def app_page():
         'report_interval': config_utils.PASSIVE_REPORT_INTERVAL,
         'interfaces': interfaces,
         'log_exists': os.path.isfile('/tmp/'+config_utils.PASSIVE_RUN_ID),
+    }
+    data['repo'] = {
+        'running': repo_scan_running(),
+        'max_bytes': config_utils.REPO_MAX_BYTES,
+        'max_files': config_utils.REPO_MAX_FILES,
     }
     #del data['threatworx']['token']
     config.remove_option('discovery_app','error_msg')
@@ -180,6 +189,70 @@ def upload_sbom():
     config.set('discovery_app','success_msg', "Started SBOM upload for asset '"+asset_name+"'")
     config_utils.write_config(config)
     return redirect(url_for('app_page',auth=authenticator,tab='sbom'))
+
+def repo_scan_running():
+    return repo_scan_proc is not None and repo_scan_proc.poll() is None
+
+# Called from the page using XMLHttpRequest, hence responds with JSON
+@app.route("/upload_repo", methods=['POST'])
+def upload_repo():
+    global repo_scan_proc
+    authenticator = request.args.get('auth')
+    if not authenticator or authenticator not in authenticators:
+        return {'error': "Not authenticated"}, 401
+
+    # Check everything possible before the request body is read
+    if not request.content_length:
+        return {'error': "Please select a folder to scan"}, 400
+    if request.content_length > config_utils.REPO_MAX_REQUEST_BYTES:
+        return {'error': "The selected folder is too large"}, 413
+    if not config_utils.get_config()['threatworx'].get('token'):
+        return {'error': "Please save Threatworx credentials before scanning a folder"}, 400
+    if not repo_scan_lock.acquire(blocking=False):
+        return {'error': "Another folder is being uploaded"}, 409
+    upload_dir = None
+    try:
+        if repo_scan_running():
+            return {'error': "Another folder scan is already in progress"}, 409
+
+        repo_zip = request.files.get('repo_zip')
+        asset_name = request.form.get('repo_asset_name', '').strip()
+        if not repo_zip:
+            return {'error': "Please select a folder to scan"}, 400
+        if asset_name == '' or not asset_name.isprintable():
+            return {'error': "Please specify a valid asset name"}, 400
+        options = [switch for field, switch in (('repo_sast', '--sast'), ('repo_secrets', '--secrets_scan'),
+                   ('repo_iac', '--iac_checks'), ('repo_nocode', '--no_code')) if request.form.get(field) == 'on']
+
+        # twigs reports paths relative to the repo only if it is under /tmp/
+        upload_dir = tempfile.mkdtemp(prefix=os.path.basename(config_utils.REPO_UPLOAD_PREFIX), dir='/tmp')
+        repo_dir = os.path.join(upload_dir, 'src')
+        os.mkdir(repo_dir)
+        zip_file = os.path.join(upload_dir, 'repo.zip')
+        repo_zip.save(zip_file)
+        try:
+            config_utils.extract_repo_zip(zip_file, repo_dir)
+        except ValueError as e:
+            return {'error': str(e)}, 400
+        os.remove(zip_file)
+
+        # The upload can take a while, so use the config as it is now
+        config = config_utils.get_config()
+        run_id = 'repo' + time.strftime('%Y%m%d%H%M%S')
+        config_utils.refresh_tw_creds(config)
+        twigs_cmd = config_utils.create_repo_upload_cmd(config, run_id, upload_dir, repo_dir, asset_name, options)
+        repo_scan_proc = subprocess.Popen([twigs_cmd], shell=True, stdin=None, stdout=None, stderr=None, close_fds=True)
+        upload_dir = None # now deleted by the command
+
+        config.set('discovery_app','last_repo_run', run_id)
+        config.set('discovery_app','last_repo_asset', asset_name)
+        config.set('discovery_app','success_msg', "Started code scan for asset '"+asset_name+"'")
+        config_utils.write_config(config)
+        return {'redirect': url_for('app_page',auth=authenticator,tab='repo')}
+    finally:
+        if upload_dir is not None:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+        repo_scan_lock.release()
 
 def _passive_redirect(config, authenticator, error=None, success=None):
     if error:
@@ -340,6 +413,9 @@ def run_status():
             # exception in psutil ignore
             pass
 
+    if repo_scan_running():
+        running_scans.append(config['discovery_app'].get('last_repo_run', ''))
+
     return json.dumps(running_scans), 200, {'Content-Type': 'application/json'}
 
 @app.route("/stop_scan", methods=['GET'])
@@ -379,3 +455,4 @@ atexit.register(handle_exit)
 signal.signal(signal.SIGTERM, handle_exit)
 signal.signal(signal.SIGINT, handle_exit)
 config_utils.reload_config()
+config_utils.remove_stale_repo_uploads()
