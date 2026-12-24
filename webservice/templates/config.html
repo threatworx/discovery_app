@@ -1540,9 +1540,9 @@ tr.row-running .run-pill { display: inline-flex; }
               <input type="text" placeholder="username" name="bb_user" id="bb_user" pattern="[a-zA-Z0-9\-_]+">
             </div>
             <div class="form-group">
-              <label>App Password</label>
-              <input type="password" placeholder="••••••••" name="bb_app_password" id="bb_app_password">
-              <span class="help-block">App password with permissions to read repositories and metadata</span>
+              <label>API Token</label>
+              <input type="password" placeholder="••••••••" name="bb_api_token" id="bb_api_token">
+              <span class="help-block">API token scoped with permissions to read repositories and metadata</span>
             </div>
             <div class="form-group">
               <label>Bitbucket API URL</label>
@@ -2055,7 +2055,7 @@ tr.row-running .run-pill { display: inline-flex; }
     }
     else if (x === "gitlab") { show("gitlab_div"); req("gitlab_access_token"); }
     else if (x === "github") { show("github_div"); req("github_identity"); req("github_access_token"); }
-    else if (x === "bitbucket") { show("bitbucket_div"); req("bb_user"); req("bb_app_password"); req("bb_url"); }
+    else if (x === "bitbucket") { show("bitbucket_div"); req("bb_user"); req("bb_api_token"); req("bb_url"); }
     else if (x === "gitrepo") { show("gitrepo_div"); req("git_url"); }
     else if (x === "gcp") { show("gcp_div"); req("gcp_private_key"); }
     else if (x === "gcp-cspm") { show("gcp_cspm_div"); req("gcp_cspm_private_key"); req("gcp_cspm_asset_id"); }
@@ -2250,7 +2250,7 @@ tr.row-running .run-pill { display: inline-flex; }
       ['sast','secrets','iac','nocode'].forEach(k => setSw('gh_'+k, scan_obj[k]==='on'));
     } else if (x === "bitbucket") {
       document.getElementById("bb_user").value = scan_obj['user'];
-      document.getElementById("bb_app_password").value = scan_obj['app_password'];
+      document.getElementById("bb_api_token").value = scan_obj['api_token'] || '';
       document.getElementById("bb_url").value = scan_obj['url'];
       ['sast','secrets','iac','nocode'].forEach(k => setSw('bb_'+k, scan_obj[k]==='on'));
     } else if (x === "gitrepo") {

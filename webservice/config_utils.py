@@ -202,7 +202,8 @@ def create_twigs_cmd(config, scan_name, scan_type):
         if 'key_file' in config[scan_name] and config[scan_name]['key_file'] != '':
             twigs_cmd = twigs_cmd + " --ssh_private_key "+CONFIG_PATH+config[scan_name]['key_file']
     elif scan_type == 'bitbucket':
-        twigs_cmd = twigs_cmd + " bitbucket --bb_user "+config[scan_name]['user']+" --bb_app_password "+config[scan_name]['app_password'] + " --bb_repo_url "+config[scan_name]['url']
+        # scans saved before the switch to API tokens have no api_token, they need to be edited to add one
+        twigs_cmd = twigs_cmd + " bitbucket --bb_user "+config[scan_name]['user']+" --bb_api_token '"+config[scan_name].get('api_token', '')+"' --bb_repo_url "+config[scan_name]['url']
         if config[scan_name]['sast'] == 'on':
             twigs_cmd = twigs_cmd + " --sast"
         if config[scan_name]['secrets'] == 'on':
@@ -676,7 +677,7 @@ def add_scan(config, request):
             config[scan_name]['nocode'] = 'on'
     elif scan_type == 'bitbucket':
         config[scan_name]['user'] = request.form['bb_user']
-        config[scan_name]['app_password'] = request.form['bb_app_password']
+        config[scan_name]['api_token'] = request.form['bb_api_token']
         config[scan_name]['url'] = request.form['bb_url']
         config[scan_name]['sast'] = 'off'
         config[scan_name]['secrets'] = 'off'
